@@ -1,0 +1,189 @@
+{
+  "$schema": "https://skillsmith.tech/schemas/workflow-graph.schema.json",
+  "id": "release-gate-graph",
+  "brew": 3,
+  "name": "Espresso",
+  "title": "Decide whether a site is safe to launch",
+  "version": "0.1.0",
+  "description": "Parallel fan-out, fan-in, bounded fix loop, and deterministic Python release gate for deciding whether a web app or site is safe to launch.",
+  "trigger": {
+    "sources": [
+      {
+        "type": "manual",
+        "command": "run release-gate-graph <url> [repo]"
+      },
+      {
+        "type": "hook",
+        "enforced_by": ["ship-sentinel", "release-gate-mod"]
+      },
+      {
+        "type": "pull_request",
+        "workflow": ".github/workflows/check.yml"
+      }
+    ]
+  },
+  "limits": {
+    "max_rounds": 3,
+    "on_round_cap": "needs-owner"
+  },
+  "labels": {
+    "hold": "Allow lane audits and fixes; block gate from returning ready",
+    "hands-off": "Skip target and block gate",
+    "needs-owner": "Stop loop, skip target, and block gate until owner clears it"
+  },
+  "protected_paths": [
+    ".github/workflows/",
+    ".claude/",
+    "tools/release-gate-graph/",
+    "tools/pr-graph/",
+    "tools/descale-graph/",
+    "CLAUDE.md"
+  ],
+  "required_checks": ["check"],
+  "live_state": {
+    "required": [
+      "repository",
+      "target",
+      "head_sha",
+      "branch",
+      "default_branch",
+      "labels",
+      "files",
+      "required_checks",
+      "checks"
+    ]
+  },
+  "nodes": [
+    {
+      "id": "exposure",
+      "kind": "agent",
+      "fan_out_group": "lanes",
+      "agent": ".claude/agents/release-exposure.md",
+      "skill": "web-preflight",
+      "fresh_eyes": true,
+      "inputs": ["target", "repository", "head_sha"],
+      "output": {
+        "file": "exposure-report.json",
+        "schema": "tools/release-gate-graph/schemas/lane-report.schema.json"
+      }
+    },
+    {
+      "id": "app_tests",
+      "kind": "agent",
+      "fan_out_group": "lanes",
+      "agent": ".claude/agents/release-red-team.md",
+      "skill": "pre-ship-security-red-team",
+      "fresh_eyes": true,
+      "uses": ["pre-ship-security-red-team:scripts/check_results.mjs"],
+      "inputs": ["isolated_target", "repository", "head_sha"],
+      "output": {
+        "file": "app-tests-report.json",
+        "schema": "tools/release-gate-graph/schemas/lane-report.schema.json"
+      }
+    },
+    {
+      "id": "perf",
+      "kind": "agent",
+      "fan_out_group": "lanes",
+      "agent": ".claude/agents/release-perf.md",
+      "skill": "pre-ship-performance-audit",
+      "fresh_eyes": true,
+      "inputs": ["target", "repository", "head_sha"],
+      "output": {
+        "file": "perf-report.json",
+        "schema": "tools/release-gate-graph/schemas/lane-report.schema.json"
+      }
+    },
+    {
+      "id": "triage_lanes",
+      "kind": "script",
+      "fan_in_from": "lanes",
+      "runner": "conductor",
+      "uses": ["tools/release-gate-graph/release_gate.py"],
+      "inputs": [
+        "exposure-report.json",
+        "app-tests-report.json",
+        "perf-report.json",
+        "state.json"
+      ],
+      "output": {
+        "file": "triage-verdict.json",
+        "schema": "tools/release-gate-graph/schemas/gate-verdict.schema.json"
+      }
+    },
+    {
+      "id": "fix",
+      "kind": "agent",
+      "agent": ".claude/agents/release-fixer.md",
+      "inputs": [
+        "exposure-report.json",
+        "app-tests-report.json",
+        "perf-report.json",
+        "triage-verdict.json"
+      ],
+      "output": {
+        "file": "fix-report.json",
+        "schema": "tools/release-gate-graph/schemas/fix-report.schema.json"
+      }
+    },
+    {
+      "id": "gate",
+      "kind": "gate",
+      "script": "tools/release-gate-graph/release_gate.py",
+      "inputs": [
+        "exposure-report.json",
+        "app-tests-report.json",
+        "perf-report.json",
+        "fix-report.json (optional)",
+        "state.json"
+      ],
+      "exit_codes": {
+        "0": "ready (R1-R8 and freshness checks passed)",
+        "1": "HOLD (deterministic release rule or freshness check failed)",
+        "2": "error (missing/unreadable report, broken spec, or invalid CLI input)"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "start",
+      "to": ["exposure", "app_tests", "perf"],
+      "mode": "parallel",
+      "set_round": 1
+    },
+    {
+      "from": ["exposure", "app_tests", "perf"],
+      "to": "triage_lanes",
+      "mode": "fan_in"
+    },
+    {
+      "from": "triage_lanes",
+      "to": "gate",
+      "when": "triage_lanes.posture == 'ready'"
+    },
+    {
+      "from": "triage_lanes",
+      "to": "halt_needs_owner",
+      "when": "triage_lanes.posture == 'HOLD' and round >= limits.max_rounds"
+    },
+    {
+      "from": "triage_lanes",
+      "to": "fix",
+      "when": "triage_lanes.posture == 'HOLD' and round < limits.max_rounds"
+    },
+    {
+      "from": "fix",
+      "to": "halt_needs_owner",
+      "when": "any(r.status == 'escalate' for r in fix.results)"
+    },
+    {
+      "from": "fix",
+      "to": ["exposure", "app_tests", "perf"],
+      "mode": "selective_parallel",
+      "when": "all(r.status != 'escalate' for r in fix.results)",
+      "re_run_rule": "re-run every failing lane, plus any lane whose git_sha != fix.new_head_sha",
+      "increment_round": 1,
+      "loop_back": true
+    }
+  ]
+}

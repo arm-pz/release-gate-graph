@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://skillsmith.tech/schemas/release-gate-verdict.schema.json",
+  "title": "Release gate graph verdict",
+  "description": "Deterministic verdict output emitted by tools/release-gate-graph/release_gate.py.",
+  "type": "object",
+  "required": ["pass", "posture", "rules", "reasons", "gaps", "accepted", "coverage", "summary"],
+  "additionalProperties": false,
+  "properties": {
+    "pass": {"type": "boolean"},
+    "posture": {"enum": ["ready", "HOLD", "error"]},
+    "rules": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["code", "text"],
+        "additionalProperties": false,
+        "properties": {
+          "code": {"type": "string"},
+          "text": {"type": "string"}
+        }
+      }
+    },
+    "reasons": {"type": "array", "items": {"type": "string"}},
+    "gaps": {"type": "array", "items": {"type": "string"}},
+    "accepted": {"type": "array", "items": {"type": "string"}},
+    "coverage": {"type": "string"},
+    "summary": {"type": "object"}
+  }
+}

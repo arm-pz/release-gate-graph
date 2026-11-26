@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://skillsmith.tech/schemas/release-lane-report.schema.json",
+  "title": "Release gate graph lane report",
+  "description": "Typed report emitted by each pre-launch audit lane (exposure, app-tests, perf).",
+  "type": "object",
+  "required": [
+    "run_id",
+    "round",
+    "lane",
+    "repository",
+    "branch",
+    "target",
+    "git_sha",
+    "recorded_at",
+    "verdict",
+    "checker_exit",
+    "descoped_by",
+    "notes",
+    "findings"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "run_id": {"type": "string", "pattern": "^[0-9]{8}-[0-9]{4}(-[0-9]+)?$"},
+    "round": {"type": "integer", "minimum": 1, "maximum": 3},
+    "lane": {"enum": ["exposure", "app-tests", "perf"]},
+    "repository": {"type": "string", "pattern": "^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$"},
+    "branch": {"type": "string", "minLength": 1},
+    "target": {"type": "string", "minLength": 1},
+    "git_sha": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+    "recorded_at": {"type": "string", "minLength": 1},
+    "verdict": {"type": "string", "minLength": 1},
+    "checker_exit": {"type": ["integer", "null"]},
+    "descoped_by": {"type": ["string", "null"]},
+    "notes": {"type": ["string", "null"]},
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "route", "severity", "remediation", "evidence", "touches", "accepted_by"],
+        "additionalProperties": false,
+        "properties": {
+          "id": {"type": "string", "pattern": "^(PREFLIGHT-[0-9]+|REDTEAM-S[0-9]+|PERF-[0-9]+)$"},
+          "route": {"type": "string", "minLength": 1},
+          "severity": {"enum": ["CRITICAL", "HIGH", "MEDIUM", "LOW"]},
+          "remediation": {"enum": ["open", "fixed-verified", "fixed-unproven", "accepted-risk"]},
+          "evidence": {"type": "string", "minLength": 1},
+          "touches": {"enum": ["data", "money", "role", "none", "unknown"]},
+          "accepted_by": {"type": ["string", "null"]}
+        }
+      }
+    }
+  }
+}
